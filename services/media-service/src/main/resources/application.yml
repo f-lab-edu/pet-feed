@@ -1,6 +1,27 @@
 spring:
   application:
     name: media-service
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:19092,localhost:29092,localhost:39092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.block.ms: 5000
+        delivery.timeout.ms: 10000
+        request.timeout.ms: 5000
+    consumer:
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      enable-auto-commit: false
+      auto-offset-reset: earliest
+      max-poll-records: 1
+      properties:
+        max.poll.interval.ms: 1800000
+    listener:
+      ack-mode: record
   datasource:
     url: ${MEDIA_DB_URL:jdbc:h2:file:./data/mediadb;DB_CLOSE_ON_EXIT=FALSE}
     username: sa
@@ -12,3 +33,10 @@ server:
   port: 8086
 media:
   storage-path: ${MEDIA_STORAGE_PATH:./media-storage}
+  video:
+    replication-factor: ${KAFKA_REPLICATION_FACTOR:3}
+    min-insync-replicas: ${KAFKA_MIN_INSYNC_REPLICAS:2}
+    work-path: ${MEDIA_VIDEO_WORK_PATH:./media-work}
+    kafka-enabled: ${MEDIA_VIDEO_KAFKA_ENABLED:true}
+    ffmpeg: ${FFMPEG_PATH:ffmpeg}
+    timeout-seconds: ${VIDEO_TIMEOUT_SECONDS:120}

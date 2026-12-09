@@ -29,7 +29,7 @@ function png() {
 let token = '';
 async function request(path, {method = 'GET', body, type, headers = {}, expected = 200} = {}) {
   // Only the local smoke-test routes may receive requests, including server-returned IDs.
-  if (!/^\/(?:members\/signup|auth\/login|media|posts(?:\/[1-9]\d*(?:\/media\/[0-9a-f-]{36})?)?)$/.test(path)) {
+  if (!/^\/(?:members\/signup|auth\/login|media(?:\/[0-9a-f-]{36})?|posts(?:\/[1-9]\d*(?:\/media\/[0-9a-f-]{36}(?:\/thumbnail)?)?)?)$/.test(path)) {
     throw new Error('Invalid smoke-test API path');
   }
   const response = await fetch(base + path, {method, redirect: 'error',
@@ -49,6 +49,14 @@ assert.ok(token);
 const photo = png();
 const photoId = (await (await request('/media', {method: 'POST', type: 'image/png', body: photo, expected: 201})).json()).mediaId;
 const videoId = (await (await request('/media', {method: 'POST', type: 'video/mp4', body: video, expected: 201})).json()).mediaId;
+let videoStatus;
+for (let attempt = 0; attempt < 180; attempt++) {
+  videoStatus = await (await request(`/media/${encodeURIComponent(videoId)}`)).json();
+  assert.notEqual(videoStatus.status, 'FAILED', 'Video processing failed');
+  if (videoStatus.status === 'READY') break;
+  await new Promise(resolve => setTimeout(resolve, 2000));
+}
+assert.equal(videoStatus.status, 'READY', 'Video processing timed out; check Kafka and FFmpeg');
 await request('/media', {method: 'POST', type: 'image/png', body: Buffer.from('not a photo'), expected: 415});
 const post = await (await request('/posts', {method: 'POST', expected: 201,
   body: {content: '사진과 동영상 업로드 검증', mediaIds: [photoId, videoId]}})).json();
@@ -57,8 +65,12 @@ const postId = Number(post.postId);
 assert.ok(Number.isSafeInteger(postId) && postId > 0, 'Expected a positive integer post ID');
 assert.deepEqual(Buffer.from(await (await request(`/posts/${postId}/media/${encodeURIComponent(photoId)}`)).arrayBuffer()), photo);
 const part = await request(`/posts/${postId}/media/${encodeURIComponent(videoId)}`, {headers: {Range: 'bytes=0-31'}, expected: 206});
-assert.equal(part.headers.get('content-range'), `bytes 0-31/${video.length}`);
-assert.deepEqual(Buffer.from(await part.arrayBuffer()), video.subarray(0, 32));
+assert.equal(part.headers.get('content-range'), `bytes 0-31/${videoStatus.size}`);
+const processed = Buffer.from(await (await request(`/posts/${postId}/media/${encodeURIComponent(videoId)}`)).arrayBuffer());
+assert.deepEqual(Buffer.from(await part.arrayBuffer()), processed.subarray(0, 32));
+const thumbnail = await request(`/posts/${postId}/media/${encodeURIComponent(videoId)}/thumbnail`);
+assert.equal(thumbnail.headers.get('content-type'), 'image/jpeg');
+assert.ok((await thumbnail.arrayBuffer()).byteLength > 0);
 await request(`/posts/${postId}`, {method: 'PUT', body: {content: '첨부 교체', mediaIds: [videoId]}, expected: 204});
 assert.deepEqual((await (await request(`/posts/${postId}`)).json()).mediaIds, [videoId]);
 await request(`/posts/${postId}/media/${encodeURIComponent(photoId)}`, {expected: 404});

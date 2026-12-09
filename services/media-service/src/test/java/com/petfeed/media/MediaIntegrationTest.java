@@ -31,6 +31,8 @@ class MediaIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired MediaRepository files;
+    @Autowired com.petfeed.media.repository.MediaOutboxRepository outbox;
+    @Autowired com.petfeed.media.service.VideoProcessingStore processing;
 
     byte[] image(String format) throws Exception {
         var output = new ByteArrayOutputStream();
@@ -82,6 +84,20 @@ class MediaIntegrationTest {
                 .putInt(0).putInt(9).put("moov".getBytes(StandardCharsets.US_ASCII)).put((byte) 0)
                 .putInt(9).put("mdat".getBytes(StandardCharsets.US_ASCII)).put((byte) 0).array();
         String id = upload(data, "video/mp4");
+        mvc.perform(get("/internal/v1/media/{id}", id).header("X-Member-Key", "owner"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING"));
+        mvc.perform(get("/internal/v1/media/{id}", id).header("X-Member-Key", "other"))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/internal/v1/media/{id}/content", id)).andExpect(status().isConflict());
+        mvc.perform(post("/internal/v1/media/validate").header("X-Member-Key", "owner")
+                .contentType("application/json").content("[\"" + id + "\"]")).andExpect(status().isConflict());
+        assertThat(outbox.findAll()).anyMatch(event -> event.getMediaId().equals(id));
+        int attempt = processing.claim(id, 60);
+        java.nio.file.Files.write(storage.resolve(id + "-test.mp4"), data);
+        java.nio.file.Files.write(storage.resolve(id + "-test.jpg"), image("jpeg"));
+        processing.ready(id, attempt, id + "-test", data.length);
+        mvc.perform(get("/internal/v1/media/{id}/thumbnail", id)).andExpect(status().isOk())
+                .andExpect(content().contentType("image/jpeg"));
         mvc.perform(get("/internal/v1/media/{id}/content", id).header("Range", "bytes=0-7"))
                 .andExpect(status().isPartialContent()).andExpect(header().string("Content-Range", "bytes 0-7/34"))
                 .andExpect(content().bytes(java.util.Arrays.copyOf(data, 8)));

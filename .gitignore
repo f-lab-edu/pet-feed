@@ -30,6 +30,7 @@ logs/
 
 # Application
 **/media-storage/
+**/media-work/
 application-local.yml
 application-dev.yml
 application-prod.yml

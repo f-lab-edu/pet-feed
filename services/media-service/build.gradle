@@ -4,6 +4,9 @@ plugins {
     id 'org.springframework.boot'
 }
 dependencies {
+    implementation project(':common-infrastructure')
+    implementation 'org.springframework.kafka:spring-kafka'
+    testImplementation 'org.springframework.kafka:spring-kafka-test'
     implementation project(':api-contracts')
     runtimeOnly 'com.h2database:h2'
     implementation 'org.flywaydb:flyway-core'
