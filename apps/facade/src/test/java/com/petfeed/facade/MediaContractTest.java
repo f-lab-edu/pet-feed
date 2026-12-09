@@ -17,6 +17,30 @@ class MediaContractTest {
     @Autowired MockMvc mvc;
     static final String ID = "c6bc523f-e474-42b0-9e57-7a4fe02c6785";
 
+    @Test void processingStatusPreservesOwnerAndDenial() throws Exception {
+        stubFor(com.github.tomakehurst.wiremock.client.WireMock.get(urlEqualTo("/internal/v1/media/" + ID))
+                .withHeader("X-Member-Key", equalTo("owner"))
+                .willReturn(okJson("{\"mediaId\":\"" + ID + "\",\"status\":\"PROCESSING\"}")));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/media/" + ID)
+                .header("X-Member-Key", "owner")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PROCESSING"));
+        stubFor(com.github.tomakehurst.wiremock.client.WireMock.get(urlEqualTo("/internal/v1/media/" + ID))
+                .withHeader("X-Member-Key", equalTo("other")).willReturn(aResponse().withStatus(403)));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/media/" + ID)
+                .header("X-Member-Key", "other")).andExpect(status().isForbidden());
+    }
+
+    @Test void thumbnailRequiresAttachmentOnVisiblePost() throws Exception {
+        stubFor(com.github.tomakehurst.wiremock.client.WireMock.get(urlEqualTo("/api/v1/posts/502"))
+                .willReturn(okJson("{\"postId\":502,\"mediaIds\":[\"" + ID + "\"]}")));
+        stubFor(com.github.tomakehurst.wiremock.client.WireMock.get(urlEqualTo("/internal/v1/media/" + ID + "/thumbnail"))
+                .willReturn(aResponse().withHeader("Content-Type", "image/jpeg").withBody(new byte[]{1, 2})));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/posts/502/media/" + ID + "/thumbnail"))
+                .andExpect(status().isOk()).andExpect(content().contentType("image/jpeg"));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/posts/502/media/missing/thumbnail"))
+                .andExpect(status().isNotFound());
+    }
+
     @Test void uploadForwardsBytesAndAuthenticatedOwner() throws Exception {
         stubFor(com.github.tomakehurst.wiremock.client.WireMock.get(urlEqualTo("/internal/v1/members/uploader/author"))
                 .willReturn(okJson("{\"status\":\"ACTIVE\",\"displayName\":\"owner\"}")));

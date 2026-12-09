@@ -21,6 +21,7 @@ function boot(saved, blockedStorage = false) {
   const stored = new Map([['petfeed-demo-v1', JSON.stringify(saved)]]);
   const context = vm.createContext({
     document: {querySelector: node, querySelectorAll: () => []}, URL,
+    setTimeout: callback => { callback(); },
     localStorage: {
       getItem: key => stored.get(key),
       setItem(key, value) { if (blockedStorage) throw new Error('Storage disabled'); stored.set(key, value); }
@@ -31,6 +32,34 @@ function boot(saved, blockedStorage = false) {
   vm.runInContext(source, context);
   return {node, stored, setFetch: handler => { context.fetch = handler; }, run: code => vm.runInContext(code, context)};
 }
+
+test('video processing is polled before an attachment becomes ready', async () => {
+  const app = boot({posts: [], comments: []});
+  let calls = 0;
+  app.setFetch(async path => {
+    assert.equal(path, '/api/v1/media/video-id');
+    return {ok: true, json: async () => ({status: ++calls === 1 ? 'PROCESSING' : 'READY'})};
+  });
+  app.run("globalThis.item = {mediaId: 'video-id', status: 'PENDING'}");
+  await app.run('waitForVideo(item)');
+  assert.equal(calls, 2);
+  assert.equal(app.run('item.status'), 'READY');
+});
+
+test('failed video clears its upload ID so saving can upload again', async () => {
+  const app = boot({posts: [], comments: []});
+  app.run("globalThis.item = {mediaId: 'video-id', status: 'FAILED', file: {name: 'test.mp4'}}");
+  await assert.rejects(app.run('waitForVideo(item)'), /영상 처리에 실패/);
+  assert.equal(app.run('item.mediaId'), undefined);
+});
+
+test('status network failure preserves video ID for a later status retry', async () => {
+  const app = boot({posts: [], comments: []});
+  app.run("globalThis.item = {mediaId: 'video-id', status: 'PENDING'}");
+  app.setFetch(async () => ({ok: false}));
+  await assert.rejects(app.run('waitForVideo(item)'), /상태를 확인하지 못/);
+  assert.equal(app.run('item.mediaId'), 'video-id');
+});
 
 test('legacy posts and comments retain ownership, editing, deletion and persistence', async () => {
   const app = boot({

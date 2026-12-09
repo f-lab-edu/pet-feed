@@ -102,7 +102,7 @@ async function uploadAttachments() {
   const attachments = state.editor.attachments;
   for (let index = 0; index < attachments.length; index++) {
     const item = attachments[index];
-    if (item.mediaId) continue;
+    if (item.mediaId) { await waitForVideo(item); continue; }
     $('#upload-status').textContent = `첨부 업로드 중 ${index + 1} / ${attachments.length} · ${item.file.name}`;
     const response = await fetch(`${API_V1}/media`, {method: 'POST',
       headers: {Authorization: `Bearer ${state.token}`, 'Content-Type': item.type}, body: item.file});
@@ -110,10 +110,32 @@ async function uploadAttachments() {
       const messages = {413: '파일이 너무 커요.', 415: '파일 형식을 확인해 주세요. JPEG·PNG·MP4 파일만 지원해요.', 401: '다시 로그인해 주세요.', 403: '파일 업로드 권한이 없어요.'};
       throw new Error(messages[response.status] || '업로드에 실패했어요. 다시 저장하면 실패한 파일부터 재시도해요.');
     }
-    item.mediaId = (await response.json()).mediaId;
+    const uploaded = await response.json();
+    item.mediaId = uploaded.mediaId;
+    item.status = uploaded.status;
+    await waitForVideo(item);
   }
   $('#upload-status').textContent = '게시글 저장 중…';
   return attachments.map(item => item.mediaId);
+}
+
+async function waitForVideo(item) {
+  if (!item.status || item.status === 'READY') return;
+  for (let poll = 0; poll < 90; poll++) {
+    if (item.status === 'FAILED') {
+      if (item.file) { delete item.mediaId; delete item.status; }
+      throw new Error('영상 처리에 실패했어요. 파일을 확인한 뒤 다시 저장해 주세요.');
+    }
+    $('#upload-status').textContent = item.status === 'PROCESSING' ? '영상 변환·썸네일 생성 중…' : '영상 처리 대기 중…';
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    const response = await fetch(`${API_V1}/media/${encodeURIComponent(item.mediaId)}`, {
+      headers: {Authorization: `Bearer ${state.token}`}
+    });
+    if (!response.ok) throw new Error('영상 상태를 확인하지 못했어요. 잠시 후 다시 저장해 주세요.');
+    item.status = (await response.json()).status;
+    if (item.status === 'READY') return;
+  }
+  throw new Error('영상 처리에 시간이 걸리고 있어요. 잠시 후 다시 저장하면 진행 상태를 확인해요.');
 }
 
 $('#editor-dialog').addEventListener('cancel', event => { if (editorBusy) event.preventDefault(); });
