@@ -26,11 +26,17 @@ class MediaRestartTest {
         var bytes = new ByteArrayOutputStream();
         ImageIO.write(new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB), "png", bytes);
         String id;
+        String pendingVideo = java.util.UUID.randomUUID().toString();
         try (var context = start()) {
             id = context.getBean(MediaService.class).upload("owner", "image/png", bytes.toByteArray()).mediaId();
+            context.getBean(com.petfeed.media.service.MediaUploadStore.class).save(
+                    new com.petfeed.media.domain.MediaFile(pendingVideo, "owner", "video/mp4", 1));
         }
         try (var context = start()) {
             var service = context.getBean(MediaService.class);
+            assertThat(service.status("owner", pendingVideo).status()).isEqualTo("PENDING");
+            assertThat(context.getBean(com.petfeed.media.repository.MediaOutboxRepository.class).findAll())
+                    .anyMatch(event -> event.getMediaId().equals(pendingVideo));
             assertThat(service.validateOwnership("owner", List.of(id))).hasSize(1);
             var mvc = MockMvcBuilders.webAppContextSetup((WebApplicationContext) context).build();
             mvc.perform(get("/internal/v1/media/{id}/content", id))

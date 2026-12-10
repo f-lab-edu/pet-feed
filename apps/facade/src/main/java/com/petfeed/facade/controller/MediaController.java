@@ -58,4 +58,28 @@ public class MediaController {
                     .body(failure.getResponseBodyAsByteArray());
         }
     }
+
+    @GetMapping(ApiPaths.API_V1 + "/media/{mediaId}")
+    public ResponseEntity<byte[]> status(@PathVariable("mediaId") String mediaId, @RequestHeader(X_MEMBER_KEY) String owner) {
+        try {
+            return client.get().uri(ApiPaths.INTERNAL_V1 + "/media/{id}", mediaId)
+                    .header(X_MEMBER_KEY, owner).retrieve().toEntity(byte[].class);
+        } catch (RestClientResponseException failure) {
+            return ResponseEntity.status(failure.getStatusCode()).body(failure.getResponseBodyAsByteArray());
+        }
+    }
+
+    @GetMapping(ApiPaths.API_V1 + "/posts/{postId}/media/{mediaId}/thumbnail")
+    public ResponseEntity<byte[]> thumbnail(@PathVariable("postId") Long postId, @PathVariable("mediaId") String mediaId) {
+        var post = posts.get(postId);
+        if (post.getMediaIds() == null || !post.getMediaIds().contains(mediaId))
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        try {
+            return client.get().uri(ApiPaths.INTERNAL_V1 + "/media/{id}/thumbnail", mediaId)
+                    .retrieve().toEntity(byte[].class);
+        } catch (RestClientResponseException failure) {
+            return ResponseEntity.status(failure.getStatusCode()).headers(failure.getResponseHeaders())
+                    .body(failure.getResponseBodyAsByteArray());
+        }
+    }
 }

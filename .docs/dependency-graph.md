@@ -83,5 +83,9 @@ Facade가 member-service(8081), post-service(8082), comment-service(8084)를 HTT
 `services/follow-service`는 `base-spring.data`, `base-spring.web`, Boot 및 api-contracts을 사용한다.
 독립 H2 followdb(8085)를 소유하며 다른 서비스 모듈 의존성이 없다. 회원 상태 조합은 Facade가 담당한다.
 
-`services/media-service`는 `base-spring.data`, `base-spring.web`, Boot, api-contracts을 사용한다.
+`services/media-service`는 `base-spring.data`, `base-spring.web`, Boot, api-contracts, common-infrastructure를 사용한다.
 H2 mediadb(8086)와 로컬 파일 디렉터리를 소유한다. Facade가 업로드 회원 상태·첨부 소유권·게시글별 파일 접근을 조정한다.
+
+저장소 계약 `ObjectStorage`와 기존 로컬 구현 `LocalObjectStorage`는 common-infrastructure의
+`com.petfeed.infrastructure.storage` 패키지에 위치한다. 미디어 서비스는 계약에 의존하며
+`StorageConfiguration`에서 로컬 구현을 명시적으로 연결한다. 공통 저장소는 미디어 상태·회원·Kafka 이벤트를 알지 못한다.

@@ -26,6 +26,53 @@ for (const record of [...demoData.posts, ...demoData.comments]) {
 persist(localStorage, 'petfeed-demo-v1', demoData);
 const state = { mode: 'demo', token: readStorage(sessionStorage, 'petfeed-token', ''), memberKey: '', target: '', posts: [], cursor: 0, busy: false, generation: 0, commentPages: new Map(), editor: null, signup: false, deletion: null };
 const feedMediaUrls = new Set();
+const visibleFeedVideos = new Map();
+let activeFeedVideo = null;
+const feedAttachmentObserver = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    feedAttachmentObserver.unobserve(entry.target);
+    if (entry.target.isConnected) void loadAttachment(entry.target);
+  }
+}, {threshold: 0.1});
+const feedVideoObserver = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (entry.isIntersecting && entry.intersectionRatio >= 0.6 && entry.target.isConnected)
+      visibleFeedVideos.set(entry.target, entry.intersectionRatio);
+    else {
+      visibleFeedVideos.delete(entry.target);
+      entry.target.pause();
+    }
+  }
+  syncFeedPlayback();
+}, {threshold: [0, 0.6, 0.8, 1]});
+
+function syncFeedPlayback() {
+  let next = null;
+  let best = 0;
+  for (const [video, ratio] of visibleFeedVideos) {
+    if (!video.isConnected) { visibleFeedVideos.delete(video); continue; }
+    if (!document.hidden && ratio > best) { next = video; best = ratio; }
+  }
+  if (activeFeedVideo === next) return;
+  if (activeFeedVideo) activeFeedVideo.pause();
+  activeFeedVideo = next;
+  if (next) {
+    // Browsers can reject autoplay. Native controls remain available for manual playback.
+    const playing = next.play();
+    if (playing) playing.catch(() => {});
+  }
+}
+
+document.addEventListener('visibilitychange', syncFeedPlayback);
+
+function clearFeedPlayback() {
+  feedAttachmentObserver?.disconnect();
+  feedVideoObserver?.disconnect();
+  for (const video of $('#feed').querySelectorAll('video')) video.pause();
+  visibleFeedVideos.clear();
+  activeFeedVideo = null;
+}
 let editorBusy = false;
 
 async function fetchMedia(postId, mediaId) {
@@ -59,7 +106,23 @@ async function loadAttachment(button) {
     const media = await fetchMedia(button.dataset.postId, button.dataset.mediaId);
     if (!button.isConnected) { URL.revokeObjectURL(media.url); return; }
     feedMediaUrls.add(media.url);
-    button.replaceWith(mediaElement(media.url, media.type));
+    const node = mediaElement(media.url, media.type);
+    if (node.tagName === 'VIDEO') {
+      node.muted = true;
+      node.loop = true;
+      node.addEventListener('play', () => {
+        if (document.hidden) { node.pause(); return; }
+        for (const other of $('#feed').querySelectorAll('video')) if (other !== node) other.pause();
+        activeFeedVideo = node;
+      });
+      node.addEventListener('error', () => {
+        feedVideoObserver?.unobserve(node);
+        visibleFeedVideos.delete(node);
+        syncFeedPlayback();
+      }, {once: true});
+    }
+    button.replaceWith(node);
+    if (node.tagName === 'VIDEO') feedVideoObserver?.observe(node);
   } catch (error) { button.textContent = `${error.message} 다시 시도`; button.disabled = false; }
 }
 
@@ -102,7 +165,7 @@ async function uploadAttachments() {
   const attachments = state.editor.attachments;
   for (let index = 0; index < attachments.length; index++) {
     const item = attachments[index];
-    if (item.mediaId) continue;
+    if (item.mediaId) { await waitForVideo(item); continue; }
     $('#upload-status').textContent = `첨부 업로드 중 ${index + 1} / ${attachments.length} · ${item.file.name}`;
     const response = await fetch(`${API_V1}/media`, {method: 'POST',
       headers: {Authorization: `Bearer ${state.token}`, 'Content-Type': item.type}, body: item.file});
@@ -110,10 +173,32 @@ async function uploadAttachments() {
       const messages = {413: '파일이 너무 커요.', 415: '파일 형식을 확인해 주세요. JPEG·PNG·MP4 파일만 지원해요.', 401: '다시 로그인해 주세요.', 403: '파일 업로드 권한이 없어요.'};
       throw new Error(messages[response.status] || '업로드에 실패했어요. 다시 저장하면 실패한 파일부터 재시도해요.');
     }
-    item.mediaId = (await response.json()).mediaId;
+    const uploaded = await response.json();
+    item.mediaId = uploaded.mediaId;
+    item.status = uploaded.status;
+    await waitForVideo(item);
   }
   $('#upload-status').textContent = '게시글 저장 중…';
   return attachments.map(item => item.mediaId);
+}
+
+async function waitForVideo(item) {
+  if (!item.status || item.status === 'READY') return;
+  for (let poll = 0; poll < 90; poll++) {
+    if (item.status === 'FAILED') {
+      if (item.file) { delete item.mediaId; delete item.status; }
+      throw new Error('영상 처리에 실패했어요. 파일을 확인한 뒤 다시 저장해 주세요.');
+    }
+    $('#upload-status').textContent = item.status === 'PROCESSING' ? '영상 변환·썸네일 생성 중…' : '영상 처리 대기 중…';
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    const response = await fetch(`${API_V1}/media/${encodeURIComponent(item.mediaId)}`, {
+      headers: {Authorization: `Bearer ${state.token}`}
+    });
+    if (!response.ok) throw new Error('영상 상태를 확인하지 못했어요. 잠시 후 다시 저장해 주세요.');
+    item.status = (await response.json()).status;
+    if (item.status === 'READY') return;
+  }
+  throw new Error('영상 처리에 시간이 걸리고 있어요. 잠시 후 다시 저장하면 진행 상태를 확인해요.');
 }
 
 $('#editor-dialog').addEventListener('cancel', event => { if (editorBusy) event.preventDefault(); });
@@ -166,6 +251,7 @@ function syncChrome() {
   $('#feed-description').textContent = feedDescription();
 }
 function renderPosts() {
+  clearFeedPlayback();
   for (const url of feedMediaUrls) URL.revokeObjectURL(url);
   feedMediaUrls.clear();
   $('#feed').innerHTML = state.posts.map(post => {
@@ -180,7 +266,10 @@ function renderPosts() {
   }).join('') || '<div class="empty-state"><span>🌱</span>아직 남긴 기록이 없어요.<br>첫 번째 순간을 남겨보세요.</div>';
   $('#more-posts').hidden = !state.cursor;
   $('#feed').querySelectorAll('img').forEach(img => img.addEventListener('error', () => { img.closest('.post-image').hidden = true; }));
-  $('#feed').querySelectorAll('.load-attachment').forEach(button => button.addEventListener('click', () => loadAttachment(button)));
+  $('#feed').querySelectorAll('.load-attachment').forEach(button => {
+    button.addEventListener('click', () => loadAttachment(button));
+    feedAttachmentObserver?.observe(button);
+  });
 }
 async function fetchPostPage(append, cursor) {
   if (state.mode === 'demo') {
