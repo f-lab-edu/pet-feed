@@ -7,6 +7,7 @@ const source = readFileSync(new URL('../apps/api-gateway/src/main/resources/stat
 
 function boot(saved, blockedStorage = false) {
   const nodes = new Map();
+  const observers = [];
   function node(selector) {
     if (!nodes.has(selector)) nodes.set(selector, {
       value: '', innerHTML: '', textContent: '', hidden: false, isConnected: true,
@@ -20,7 +21,13 @@ function boot(saved, blockedStorage = false) {
   }
   const stored = new Map([['petfeed-demo-v1', JSON.stringify(saved)]]);
   const context = vm.createContext({
-    document: {querySelector: node, querySelectorAll: () => []}, URL,
+    document: {querySelector: node, querySelectorAll: () => [], addEventListener() {}}, URL,
+    IntersectionObserver: class {
+      constructor(callback) { this.callback = callback; this.targets = new Set(); observers.push(this); }
+      observe(target) { this.targets.add(target); }
+      unobserve(target) { this.targets.delete(target); }
+      disconnect() { this.targets.clear(); }
+    },
     setTimeout: callback => { callback(); },
     localStorage: {
       getItem: key => stored.get(key),
@@ -30,8 +37,52 @@ function boot(saved, blockedStorage = false) {
     fetch: async () => { throw new Error('Offline'); }
   });
   vm.runInContext(source, context);
-  return {node, stored, setFetch: handler => { context.fetch = handler; }, run: code => vm.runInContext(code, context)};
+  return {node, stored, observers, setFetch: handler => { context.fetch = handler; }, run: code => vm.runInContext(code, context)};
 }
+
+test('feed videos switch with visibility and stop when the tab is hidden or feed is replaced', () => {
+  const app = boot({posts: [], comments: []});
+  function video() {
+    return {isConnected: true, paused: true, plays: 0,
+      play() { this.paused = false; this.plays++; return Promise.resolve(); },
+      pause() { this.paused = true; }};
+  }
+  const first = video(), second = video();
+  const visible = (target, ratio) => ({target, intersectionRatio: ratio, isIntersecting: ratio > 0});
+  app.node('#feed').querySelectorAll = selector => selector === 'video' ? [first, second] : [];
+  app.observers[1].callback([visible(first, 0.8), visible(second, 0.3)]);
+  assert.equal(first.paused, false);
+  assert.equal(second.paused, true);
+  app.observers[1].callback([visible(first, 0.2), visible(second, 0.9)]);
+  assert.equal(first.paused, true);
+  assert.equal(second.paused, false);
+  app.run('document.hidden = true; syncFeedPlayback()');
+  assert.equal(second.paused, true);
+  app.run('document.hidden = false; syncFeedPlayback()');
+  assert.equal(second.paused, false);
+  app.run('renderPosts()');
+  assert.equal(second.paused, true);
+  assert.equal(app.run('visibleFeedVideos.size'), 0);
+});
+
+test('visible attachments load once and detached attachments are ignored', async () => {
+  const app = boot({posts: [], comments: []});
+  let requests = 0;
+  app.setFetch(async () => { requests++; return {ok: false, status: 404}; });
+  const button = {isConnected: true, disabled: false, dataset:{postId:1, mediaId:'missing'}};
+  app.observers[0].observe(button);
+  app.observers[0].callback([{target:button, isIntersecting:false}]);
+  assert.equal(requests, 0);
+  app.observers[0].callback([{target:button, isIntersecting:true}]);
+  assert.equal(requests, 1);
+  assert.equal(app.observers[0].targets.has(button), false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(button.disabled, false);
+  assert.match(button.textContent, /다시 시도/);
+  button.isConnected = false;
+  app.observers[0].callback([{target:button, isIntersecting:true}]);
+  assert.equal(requests, 1);
+});
 
 test('video processing is polled before an attachment becomes ready', async () => {
   const app = boot({posts: [], comments: []});
