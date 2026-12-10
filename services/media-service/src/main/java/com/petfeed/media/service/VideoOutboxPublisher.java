@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit;
 @Component
 @ConditionalOnProperty(name = "media.video.kafka-enabled", havingValue = "true", matchIfMissing = true)
 public class VideoOutboxPublisher {
+
     private final MediaOutboxRepository outbox;
     private final KafkaTemplate<String, String> kafka;
     private final ObjectMapper json;

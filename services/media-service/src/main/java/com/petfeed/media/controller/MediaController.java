@@ -34,7 +34,7 @@ public class MediaController {
     }
 
     @GetMapping("/{id}/content")
-    public ResponseEntity<Resource> content(@PathVariable("id") String id) throws IOException {
+    public ResponseEntity<Resource> content(@PathVariable String id) throws IOException {
         var file = media.get(id);
         return ResponseEntity.ok().contentType(MediaType.parseMediaType(file.getContentType()))
                 .contentLength(media.contentSize(file)).header("X-Content-Type-Options", "nosniff")
@@ -42,12 +42,12 @@ public class MediaController {
     }
 
     @GetMapping("/{id}")
-    public MediaResponse status(@PathVariable("id") String id, @RequestHeader(X_MEMBER_KEY) String owner) {
+    public MediaResponse status(@PathVariable String id, @RequestHeader(X_MEMBER_KEY) String owner) {
         return media.status(owner, id);
     }
 
     @GetMapping("/{id}/thumbnail")
-    public ResponseEntity<Resource> thumbnail(@PathVariable("id") String id) throws IOException {
+    public ResponseEntity<Resource> thumbnail(@PathVariable String id) throws IOException {
         return ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG)
                 .header("X-Content-Type-Options", "nosniff").cacheControl(CacheControl.noStore())
                 .body(media.thumbnail(media.get(id)));

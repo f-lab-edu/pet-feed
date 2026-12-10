@@ -62,7 +62,9 @@ public class GatewayController {
         var outbound = restClient.method(method)
                 .uri(targetUrl)
                 .headers(h -> h.addAll(headers));
+
         if (body != null) outbound.body(body);
+
         return outbound.retrieve()
                 .onStatus(HttpStatusCode::isError, this::propagateDownstreamError)
                 .toEntity(byte[].class);
