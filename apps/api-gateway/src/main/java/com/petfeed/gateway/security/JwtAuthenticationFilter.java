@@ -38,8 +38,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         if (token != null && jwtTokenProvider.validateToken(token)) {
             String memberKey = jwtTokenProvider.getMemberKey(token);
+
             UsernamePasswordAuthenticationToken authentication =
                     new UsernamePasswordAuthenticationToken(memberKey, null, Collections.emptyList());
+
             SecurityContextHolder.getContext().setAuthentication(authentication);
 
             filterChain.doFilter(new MemberKeyInjectingRequestWrapper(request, memberKey), response);

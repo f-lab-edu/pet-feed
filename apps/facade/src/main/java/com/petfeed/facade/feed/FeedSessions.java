@@ -13,6 +13,7 @@ public class FeedSessions {
 
     public record Snapshot(String owner, List<FeedCandidate> ordered, Set<String> following, Instant expires) {}
     public record Page(String id, Snapshot snapshot, int offset) {}
+
     private final Map<String, Snapshot> sessions = new LinkedHashMap<>();
     private final Clock clock;
 
@@ -22,10 +23,11 @@ public class FeedSessions {
     public synchronized Page create(String owner, List<FeedCandidate> ordered, Set<String> following) {
 
         sessions.values().removeIf(s -> !s.expires().isAfter(clock.instant()));
+
         if (sessions.size() >= 1000)
             sessions.remove(sessions.keySet().iterator().next());
-        String id = UUID.randomUUID().toString();
 
+        String id = UUID.randomUUID().toString();
         var snapshot = new Snapshot(owner, List.copyOf(ordered), Set.copyOf(following), clock.instant().plusSeconds(900));
 
         sessions.put(id, snapshot);
@@ -53,4 +55,5 @@ public class FeedSessions {
 
         return new Page(parts[0], snapshot, offset);
     }
+
 }

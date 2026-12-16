@@ -25,6 +25,7 @@ public class CommentService {
 
     @Transactional
     public CommentResponse create(Long postId, String key, SaveCommentRequest request) {
+
         var thread = lockThread(postId);
         if (thread.isClosed())
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Post comments are closed");
@@ -34,11 +35,15 @@ public class CommentService {
     public CommentListResponse list(Long postId, Long cursor) {
         if (cursor == null || cursor < 0)
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cursor must be nonnegative");
+
         var page = PageRequest.of(0, PAGE_SIZE + 1);
         var found = cursor == 0 ? comments.findByPostIdOrderByIdDesc(postId, page)
                 : comments.findByPostIdAndIdLessThanOrderByIdDesc(postId, cursor, page);
+
         boolean hasNext = found.size() > PAGE_SIZE;
+
         var visible = found.stream().limit(PAGE_SIZE).map(this::response).toList();
+
         return CommentListResponse.of(visible, hasNext ? visible.getLast().getCommentId() : null, hasNext);
     }
 
@@ -61,8 +66,10 @@ public class CommentService {
     }
 
     public Map<Long, Long> counts(List<Long> postIds) {
+
         if (postIds.size() > 20 || postIds.stream().anyMatch(id -> id == null || id <= 0))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "At most 20 positive post IDs are allowed");
+
         return comments.countForPosts(postIds).stream()
                 .collect(Collectors.toMap(CommentRepository.PostCount::getPostId, CommentRepository.PostCount::getTotal));
     }
